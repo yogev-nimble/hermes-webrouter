@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import importlib
+import inspect
+
+import pytest
+import web_router
+from conftest import document, failure, result
+from web_router import AllProvidersFailedError, ExtractResponse, SearchResponse
+
+
+def test_register_adds_one_web_provider(fake_hermes):
+    registered = []
+    ctx = type("Ctx", (), {"register_web_search_provider": lambda self, p: registered.append(p)})()
+
+    importlib.import_module("hermes_webrouter").register(ctx)
+
+    assert [p.name for p in registered] == ["webrouter"]
+    assert registered[0].supports_search() and registered[0].supports_extract()
+
+
+def test_keyless_with_no_key(provider):
+    assert provider.is_keyless_available() is True
+    assert provider.is_available() is False
+
+
+def test_available_once_the_profile_holds_a_key(provider, fake_hermes):
+    fake_hermes["EXA_API_KEY"] = "exa-key"
+
+    assert provider.is_available() is True
+
+
+def test_keys_come_from_the_profile_lookup(provider_module, fake_hermes):
+    fake_hermes.update({"TAVILY_API_KEY": "tvly", "FIRECRAWL_API_KEY": "fc", "NIMBLE_API_KEY": "  "})
+
+    assert provider_module.provider_config() == {"tavily": {"api_key": "tvly"}, "firecrawl": {"api_key": "fc"}}
+
+
+def test_only_api_key_variables_are_passed(provider_module):
+    variables = provider_module._key_variables()
+
+    assert variables["exa"] == "EXA_API_KEY"
+    assert all(var.endswith("_API_KEY") for var in variables.values())
+    assert not any("-" in name for name in variables)
+
+
+def test_search_maps_results(provider, fake_router, fake_hermes):
+    fake_hermes["TAVILY_API_KEY"] = "tvly"
+    fake_router.search_response = SearchResponse(provider="tavily", query="q", results=[result(1), result(2)])
+
+    response = provider.search("  hermes agent  ", limit=2)
+
+    assert response == {
+        "success": True,
+        "data": {
+            "web": [
+                {"title": "Result 1", "url": "https://example.com/1", "description": "About 1", "position": 1},
+                {"title": "Result 2", "url": "https://example.com/2", "description": "About 2", "position": 2},
+            ]
+        },
+    }
+    assert fake_router.init_kwargs == {"provider_config": {"tavily": {"api_key": "tvly"}}}
+    method, args, kwargs = fake_router.calls[0]
+    assert (method, args) == ("search", ("hermes agent",))
+    assert kwargs["max_results"] == 2 and kwargs["data_apis"] is False
+
+
+@pytest.mark.parametrize(("limit", "sent"), [(0, 1), (500, 20), ("many", 5)])
+def test_search_limit_is_clamped(provider, fake_router, limit, sent):
+    provider.search("q", limit=limit)
+
+    assert fake_router.calls[0][2]["max_results"] == sent
+
+
+def test_empty_query_is_refused_without_a_call(provider, fake_router):
+    assert provider.search("   ")["success"] is False
+    assert fake_router.calls == []
+
+
+def test_search_failure_is_reported(provider, fake_router):
+    fake_router.search_response = AllProvidersFailedError("auto", "every backend failed", {})
+
+    response = provider.search("q")
+
+    assert response["success"] is False
+    assert "every backend failed" in response["error"]
+
+
+async def test_extract_keeps_input_order_and_per_url_errors(provider, fake_router):
+    fake_router.extract_response = ExtractResponse(
+        provider="nimble",
+        documents=[document("https://b.example/"), document("https://a.example/page")],
+        failures=[failure("https://c.example/missing")],
+    )
+    urls = ["https://a.example/page", "https://b.example", "https://c.example/missing", "https://d.example"]
+
+    pages = await provider.extract(urls, format="markdown")
+
+    assert [p["url"] for p in pages] == [
+        "https://a.example/page",
+        "https://b.example/",
+        "https://c.example/missing",
+        "https://d.example",
+    ]
+    assert pages[0]["content"] == pages[0]["raw_content"] == "# Page\n\nBody"
+    assert pages[0]["metadata"]["provider"] == "nimble"
+    assert "error" not in pages[0] and "error" not in pages[1]
+    assert pages[2]["error"] == "HTTP 404"
+    assert pages[3]["error"] == "No content returned."
+
+
+@pytest.mark.parametrize(
+    ("given", "sent"), [("html", "html"), ("text", "text"), (None, "markdown"), ("pdf", "markdown")]
+)
+async def test_extract_format(provider, fake_router, given, sent):
+    await provider.extract(["https://a.example"], format=given)
+
+    assert fake_router.calls[0][2]["format"] == sent
+
+
+async def test_extract_failure_marks_every_url(provider, fake_router):
+    fake_router.extract_response = AllProvidersFailedError("auto", "no backend could read it", {})
+
+    pages = await provider.extract(["https://a.example", "https://b.example"])
+
+    assert [p["url"] for p in pages] == ["https://a.example", "https://b.example"]
+    assert all("no backend could read it" in p["error"] for p in pages)
+
+
+async def test_extract_nothing(provider, fake_router):
+    assert await provider.extract([]) == []
+    assert fake_router.calls == []
+
+
+def test_search_is_synchronous(provider):
+    # Hermes's web_search tool calls search() without awaiting it; only extract() may be a coroutine.
+    assert not inspect.iscoroutinefunction(provider.search)
+
+
+def test_real_routers_accept_the_options_sent(provider_module):
+    search = inspect.signature(web_router.WebRouter.search).parameters
+    extract = inspect.signature(web_router.AsyncWebRouter.extract).parameters
+    assert {"max_results", "timeout", "data_apis"} <= search.keys()
+    assert {"format", "timeout", "data_apis"} <= extract.keys()
+    for router in (web_router.WebRouter, web_router.AsyncWebRouter):
+        assert "provider_config" in inspect.signature(router).parameters

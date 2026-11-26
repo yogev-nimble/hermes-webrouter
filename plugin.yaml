@@ -1,0 +1,10 @@
+name: webrouter
+version: 0.1.0
+requires_hermes: ">=0.21.6"
+description: "WebRouter search and page extraction for Hermes Agent: one backend for web_search and web_extract that routes each call across many search and extraction APIs and falls back to the next when one fails. Works with no API key."
+author: Nimbleway
+license: Apache-2.0
+homepage: https://github.com/yogev-nimble/hermes-webrouter
+kind: backend
+provides_web_providers:
+  - webrouter
