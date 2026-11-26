@@ -22,7 +22,7 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Topic :: Internet :: WWW/HTTP :: Indexing/Search",
 ]
-dependencies = ["webrouter[search,extract]>=0.15,<1"]
+dependencies = ["webrouter>=0.16,<1"]
 
 [project.entry-points."hermes_agent.plugins"]
 webrouter = "hermes_webrouter"

@@ -223,7 +223,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "webrouter", extras = ["search", "extract"], specifier = ">=0.15,<1" }]
+requires-dist = [{ name = "webrouter", specifier = ">=0.16,<1" }]
 
 [package.metadata.requires-dev]
 dev = [
