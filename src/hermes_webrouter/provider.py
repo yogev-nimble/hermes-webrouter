@@ -46,13 +46,13 @@ def provider_config() -> dict[str, dict[str, str]]:
 def _router():
     from web_router import WebRouter
 
-    return WebRouter(provider_config=provider_config())
+    return WebRouter(provider_config=provider_config(), use_environment=False)
 
 
 def _async_router():
     from web_router import AsyncWebRouter
 
-    return AsyncWebRouter(provider_config=provider_config())
+    return AsyncWebRouter(provider_config=provider_config(), use_environment=False)
 
 
 def _same_page(url: str) -> str:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hermes-webrouter"
-version = "0.1.0"
+version = "0.1.1"
 description = "WebRouter search and extraction provider for Hermes Agent"
 readme = "README.md"
 requires-python = ">=3.11,<3.16"
@@ -22,7 +22,7 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Topic :: Internet :: WWW/HTTP :: Indexing/Search",
 ]
-dependencies = ["webrouter>=0.16,<1"]
+dependencies = ["webrouter>=0.17,<1"]
 
 [project.entry-points."hermes_agent.plugins"]
 webrouter = "hermes_webrouter"

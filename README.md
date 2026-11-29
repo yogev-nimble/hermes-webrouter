@@ -45,7 +45,11 @@ before the free tiers:
 
 The full list, with where to get each key, is in the
 [WebRouter configuration guide](https://docs.webrouter.net/configuration). Keys are read through Hermes's
-profile-aware lookup and handed to WebRouter for the call, so each Hermes profile uses its own keys.
+profile-aware lookup and handed to WebRouter for the call. Both routers use `use_environment=False`, so backend
+keys and settings never fall back to the gateway process environment. A profile with no backend key uses the
+keyless backends. Requires WebRouter 0.17 or newer.
+
+A `DEEPSEEK_API_KEY` or `PERPLEXITY_API_KEY` the profile holds for chat models is also used, and billed, for search.
 
 ## What it does
 
@@ -62,7 +66,7 @@ Hermes checks every URL against its private-address and website policies before 
   Firecrawl, Jina and Keenable; with keys, the services those keys belong to. Each backend runs the search or
   fetches the page on its own servers.
 - **Credentials.** Keys come only from Hermes (`get_provider_env`). The plugin stores nothing, and sends each key only
-  to its own backend.
+  to its own backend. WebRouter does not read backend keys from the process environment.
 - **Nothing else.** No telemetry, no files written, no shell commands, no background processes, no self-update.
 
 ## Development

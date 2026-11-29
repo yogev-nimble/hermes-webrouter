@@ -59,7 +59,7 @@ def test_search_maps_results(provider, fake_router, fake_hermes):
             ]
         },
     }
-    assert fake_router.init_kwargs == {"provider_config": {"tavily": {"api_key": "tvly"}}}
+    assert fake_router.init_kwargs == {"provider_config": {"tavily": {"api_key": "tvly"}}, "use_environment": False}
     method, args, kwargs = fake_router.calls[0]
     assert (method, args) == ("search", ("hermes agent",))
     assert kwargs["max_results"] == 2 and kwargs["data_apis"] is False
@@ -144,3 +144,34 @@ def test_real_routers_accept_the_options_sent(provider_module):
     assert {"format", "timeout", "data_apis"} <= extract.keys()
     for router in (web_router.WebRouter, web_router.AsyncWebRouter):
         assert "provider_config" in inspect.signature(router).parameters
+
+
+async def test_extract_disables_environment_fallback(provider, fake_router):
+    await provider.extract(["https://example.com"])
+
+    assert fake_router.init_kwargs["use_environment"] is False
+
+
+def _assert_profile_isolation(router, profile_key):
+    for chain in (router.get_provider(), router.get_extract_provider()):
+        assert "perplexity" not in chain.members
+        # Tavily is also keyless: inspect the actual member, not just its name.
+        for position, name in enumerate(chain.members):
+            member = chain._member(position)
+            assert getattr(member, "api_key", None) != "env-only-key"
+            if name == "exa":
+                assert member.api_key == profile_key
+        assert ("exa" in chain.members) == bool(profile_key)
+
+
+@pytest.mark.parametrize("profile_key", [None, "profile-exa-key"])
+async def test_real_routers_isolate_profile_credentials(provider_module, fake_hermes, monkeypatch, profile_key):
+    for variable in ("TAVILY_API_KEY", "PERPLEXITY_API_KEY", "EXA_API_KEY"):
+        monkeypatch.setenv(variable, "env-only-key")
+    if profile_key:
+        fake_hermes["EXA_API_KEY"] = profile_key
+
+    with provider_module._router() as router:
+        _assert_profile_isolation(router, profile_key)
+    async with provider_module._async_router() as router:
+        _assert_profile_isolation(router, profile_key)
