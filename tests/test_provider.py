@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 
+import httpx
 import pytest
 import web_router
 from conftest import document, failure, result
@@ -175,3 +177,40 @@ async def test_real_routers_isolate_profile_credentials(provider_module, fake_he
         _assert_profile_isolation(router, profile_key)
     async with provider_module._async_router() as router:
         _assert_profile_isolation(router, profile_key)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("profile_key", [None, "profile-exa-key"])
+async def test_real_http_uses_only_profile_key(provider_module, fake_hermes, monkeypatch, asynchronous, profile_key):
+    monkeypatch.setenv("EXA_API_KEY", "env-only-key")
+    if profile_key:
+        fake_hermes["EXA_API_KEY"] = profile_key
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        assert "env-only-key" not in str(request.headers)
+        assert "env-only-key" not in request.content.decode()
+        assert request.headers["x-api-key"] == profile_key
+        return httpx.Response(200, json={"results": [{"url": "https://example.com", "text": "Page"}]})
+
+    config = provider_module.provider_config()
+    config.setdefault("exa", {})["transport"] = httpx.MockTransport(respond)
+    monkeypatch.setattr(provider_module, "provider_config", lambda: config)
+
+    async def dispatch():
+        if asynchronous:
+            async with provider_module._async_router() as router:
+                return await router.extract(["https://example.com"], provider="exa", data_apis=False)
+        with provider_module._router() as router:
+            return await asyncio.to_thread(router.search, "test", provider="exa", data_apis=False)
+
+    if profile_key:
+        response = await dispatch()
+        assert response.provider == "exa"
+        assert len(requests) == 1
+    else:
+        # An env-only keyed provider is refused before sending any HTTP request.
+        with pytest.raises(web_router.ConfigurationError):
+            await dispatch()
+        assert requests == []
