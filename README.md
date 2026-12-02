@@ -55,7 +55,9 @@ A `DEEPSEEK_API_KEY` or `PERPLEXITY_API_KEY` the profile holds for chat models i
 
 - `web_search`: ranked results (title, URL, description), up to 20 per call.
 - `web_extract`: each page as Markdown (or HTML or text when asked), in the order given. A page no backend could read
-  comes back with an `error` saying why; the others are still returned.
+  comes back with an `error` saying why; the others are still returned. Pages are fetched concurrently, with one
+  WebRouter call per URL so redirected pages stay associated with their request. This uses separate backend
+  requests even when a vendor supports batching.
 
 Hermes checks every URL against its private-address and website policies before the plugin sees it.
 

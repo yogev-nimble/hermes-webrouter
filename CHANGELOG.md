@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Keep extracted content when a backend returns a redirected or canonical page URL. Fetch each URL concurrently
+  within one batch deadline, preserving input order and per-page failures.
+
 ## 0.1.1
 
 - Require WebRouter 0.17 and disable environment fallback for search and extraction, so backend credentials

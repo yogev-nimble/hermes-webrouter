@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
+import json
 
 import httpx
 import pytest
@@ -89,11 +90,13 @@ def test_search_failure_is_reported(provider, fake_router):
 
 
 async def test_extract_keeps_input_order_and_per_url_errors(provider, fake_router):
-    fake_router.extract_response = ExtractResponse(
-        provider="nimble",
-        documents=[document("https://b.example/"), document("https://a.example/page")],
-        failures=[failure("https://c.example/missing")],
-    )
+    fake_router.extract_responses = {
+        "https://a.example/page": ExtractResponse(provider="nimble", documents=[document("https://a.example/page")]),
+        "https://b.example": ExtractResponse(provider="nimble", documents=[document("https://b.example/")]),
+        "https://c.example/missing": ExtractResponse(
+            provider="nimble", failures=[failure("https://c.example/missing")]
+        ),
+    }
     urls = ["https://a.example/page", "https://b.example", "https://c.example/missing", "https://d.example"]
 
     pages = await provider.extract(urls, format="markdown")
@@ -214,3 +217,80 @@ async def test_real_http_uses_only_profile_key(provider_module, fake_hermes, mon
         with pytest.raises(web_router.ConfigurationError):
             await dispatch()
         assert requests == []
+
+
+async def test_real_extract_keeps_redirected_pages_and_mixed_failures(provider, provider_module, monkeypatch):
+    completed = []
+
+    async def respond(request):
+        url = json.loads(request.content)["url"]
+        if url.endswith("slow"):
+            await asyncio.sleep(0.02)
+        completed.append(url)
+        if url.endswith("missing"):
+            return httpx.Response(404, json={"error": "missing"})
+        return httpx.Response(200, json={"data": {"url": "https://example.com/canonical", "content": url}})
+
+    monkeypatch.setattr(
+        provider_module,
+        "provider_config",
+        lambda: {"auto": {"chain": {"extract": ["jina"]}}, "jina": {"transport": httpx.MockTransport(respond)}},
+    )
+    urls = ["https://example.com/slow", "https://example.com/fast", "https://example.com/missing"]
+
+    pages = await provider.extract(urls)
+
+    assert completed[0] != urls[0]
+    assert [page.get("content") for page in pages[:2]] == urls[:2]
+    assert all(page["url"] == "https://example.com/canonical" for page in pages[:2])
+    assert pages[2]["url"] == urls[2] and "error" in pages[2]
+
+
+async def test_extract_batch_deadline_cancels_pending_pages(provider, provider_module, fake_router, monkeypatch):
+    cancelled = []
+
+    async def wait_for_page(urls, **kwargs):
+        if urls[0].endswith("/a"):
+            return ExtractResponse(provider="nimble", documents=[document(urls[0])])
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.append(urls[0])
+
+    monkeypatch.setattr(fake_router, "extract", wait_for_page)
+    monkeypatch.setattr(provider_module, "EXTRACT_TIMEOUT_SECONDS", 0.01)
+    urls = ["https://example.com/a", "https://example.com/b"]
+
+    pages = await provider.extract(urls)
+
+    assert cancelled == [urls[1]]
+    assert [page["url"] for page in pages] == urls
+    assert pages[0]["content"] == "# Page\n\nBody"
+    assert "error" not in pages[0]
+    assert "Extraction timed out" in pages[1]["error"]
+
+
+async def test_extract_caller_cancellation_stops_pending_pages(provider, fake_router, monkeypatch):
+    started = []
+    cancelled = []
+    ready = asyncio.Event()
+
+    async def wait_for_page(urls, **kwargs):
+        started.append(urls[0])
+        if len(started) == 2:
+            ready.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.append(urls[0])
+
+    monkeypatch.setattr(fake_router, "extract", wait_for_page)
+    urls = ["https://example.com/a", "https://example.com/b"]
+    task = asyncio.create_task(provider.extract(urls))
+    await asyncio.wait_for(ready.wait(), timeout=1)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert sorted(cancelled) == urls

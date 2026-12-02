@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import logging
 from typing import Any
@@ -53,10 +54,6 @@ def _async_router():
     from web_router import AsyncWebRouter
 
     return AsyncWebRouter(provider_config=provider_config(), use_environment=False)
-
-
-def _same_page(url: str) -> str:
-    return url.rstrip("/")
 
 
 def _search_hit(position: int, result: Any) -> dict[str, Any]:
@@ -140,17 +137,38 @@ class WebRouterWebSearchProvider(WebSearchProvider):
             return []
         fmt = kwargs.get("format")
         fmt = fmt if fmt in EXTRACT_FORMATS else "markdown"
+
+        async def fetch(router, url):
+            try:
+                response = await router.extract([url], format=fmt, timeout=EXTRACT_TIMEOUT_SECONDS, data_apis=False)
+            except WebRouterError as exc:
+                return _failure(url, f"WebRouter extract failed: {exc}")
+            if response.documents:
+                return _document(response.documents[0], response.provider)
+            if response.failures:
+                return _failure(url, response.failures[0].error)
+            return _failure(url, "No content returned.")
+
         try:
             async with _async_router() as router:
-                response = await router.extract(
-                    list(urls), format=fmt, timeout=EXTRACT_TIMEOUT_SECONDS, data_apis=False
-                )
+                # Correlate each response with its request even when the backend changes the page URL.
+                tasks = [asyncio.create_task(fetch(router, url)) for url in urls]
+                try:
+                    done, _ = await asyncio.wait(tasks, timeout=EXTRACT_TIMEOUT_SECONDS)
+                    return [
+                        task.result()
+                        if task in done
+                        else _failure(url, "WebRouter extract failed: Extraction timed out.")
+                        for url, task in zip(urls, tasks, strict=True)
+                    ]
+                finally:
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
         except WebRouterError as exc:
             logger.warning("WebRouter extract failed: %s: %s", type(exc).__name__, exc)
             return [_failure(url, f"WebRouter extract failed: {exc}") for url in urls]
-        results = {_same_page(f.url): _failure(f.url, f.error) for f in response.failures}
-        results.update((_same_page(doc.url), _document(doc, response.provider)) for doc in response.documents)
-        return [results.get(_same_page(url)) or _failure(url, "No content returned.") for url in urls]
 
     def get_setup_schema(self) -> dict[str, Any]:
         return {

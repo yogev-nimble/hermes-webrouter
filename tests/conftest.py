@@ -56,6 +56,7 @@ class FakeRouter:
         self.calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
         self.search_response: SearchResponse | Exception = SearchResponse(provider="tavily", query="q", results=[])
         self.extract_response: ExtractResponse | Exception = ExtractResponse(provider="nimble", documents=[])
+        self.extract_responses: dict[str, ExtractResponse | Exception] = {}
 
     def __call__(self, **kwargs: Any) -> FakeRouter:
         self.init_kwargs = kwargs
@@ -84,7 +85,7 @@ class FakeRouter:
         return self._answer("search", self.search_response, args, kwargs)
 
     async def extract(self, *args: Any, **kwargs: Any) -> ExtractResponse:
-        return self._answer("extract", self.extract_response, args, kwargs)
+        return self._answer("extract", self.extract_responses.get(args[0][0], self.extract_response), args, kwargs)
 
 
 @pytest.fixture
